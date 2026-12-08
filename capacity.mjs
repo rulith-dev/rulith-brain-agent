@@ -3,7 +3,7 @@ import path from 'node:path';
 import { brainHome } from './tools/connection.mjs';
 
 // Capacity belongs to the machine running Brain.
-export function localCapacity(server, env = process.env) {
+export function localCapacity(server, model, env = process.env) {
   const url = new URL(server);
   if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return null;
   const home = env.RULITH_BRAIN_HOME || env.RULITH_BRAIN_APP_HOME || brainHome(env);
@@ -12,7 +12,9 @@ export function localCapacity(server, env = process.env) {
     try { return JSON.parse(fs.readFileSync(path.join(home, 'config', 'brain', file), 'utf8')); }
     catch { return null; }
   };
-  const raw = read('device.json')?.device_max;
+  let raw;
+  if (/^Qwen4-35B-A3B(?:-Q4_K_M)?$/i.test(model)) raw = read('device-qwen4.json')?.device_max;
+  if (/^Qwen3\.8-Flash-Next(?:-EXL3-4\.05bpw)?$/i.test(model)) raw = read('device.json')?.device_max;
   const device = Number.isSafeInteger(raw) && raw > 0 ? raw : null;
   const cache = read('licence.json');
   const lic = cache?.status;

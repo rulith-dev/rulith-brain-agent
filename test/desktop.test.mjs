@@ -12,7 +12,8 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
-import { PLAIN } from '../memory-transport.mjs';
+import { Readable } from 'node:stream';
+import { PLAIN, createMemoryProxy, waitForServer } from '../memory-transport.mjs';
 import { capacityLimit, capacityText, localCapacity } from '../capacity.mjs';
 
 test('the local capacity summary uses the measured device and the current licence, including older trials', (t) => {
@@ -21,7 +22,8 @@ test('the local capacity summary uses the measured device and the current licenc
   const folder = path.join(home, 'config', 'brain');
   fs.mkdirSync(folder, { recursive: true });
   const env = { RULITH_BRAIN_APP_HOME: home };
-  const local = () => localCapacity('http://127.0.0.1:8091', env);
+  const flash = 'Qwen3.8-Flash-Next-EXL3-4.05bpw';
+  const local = (model = flash) => localCapacity('http://127.0.0.1:8091', model, env);
   assert.deepEqual(local(), { device: null, tier: null });
   fs.writeFileSync(path.join(folder, 'device.json'), '{"device_max":40000000}');
   const file = path.join(home, 'licence.txt');
@@ -34,13 +36,19 @@ test('the local capacity summary uses the measured device and the current licenc
   assert.match(capacityText(local(), true), /40M.*试用上限 10M/);
   keep({ kind: 'paid', tier: '50M' });
   assert.match(capacityText(local(), false), /40M.*50M/);
+  const qwen4 = 'Qwen4-35B-A3B-Q4_K_M';
+  assert.deepEqual(local(qwen4), { device: null, tier: '50M' });
+  fs.writeFileSync(path.join(folder, 'device-qwen4.json'), '{"device_max":60000000}');
+  assert.deepEqual(local(qwen4), { device: 60e6, tier: '50M' });
+  assert.deepEqual(local(), { device: 40e6, tier: '50M' });
+  assert.deepEqual(local('unknown'), { device: null, tier: '50M' });
   keep({ kind: 'trial', expires: 1 });
   assert.equal(local().tier, null);
-  assert.equal(localCapacity('http://example.test:8091', env), null);
+  assert.equal(localCapacity('http://example.test:8091', qwen4, env), null);
   for (const url of ['http://127.0.0.1:18400', 'http://localhost', 'http://[::1]:3900'])
-    assert.deepEqual(localCapacity(url, { RULITH_BRAIN_HOME: home }), local(), url);
+    assert.deepEqual(localCapacity(url, flash, { RULITH_BRAIN_HOME: home }), local(), url);
   for (const url of ['http://192.0.2.17:8091', 'https://localhost.example', 'http://[2001:db8::1]:5800'])
-    assert.equal(localCapacity(url, env), null, url);
+    assert.equal(localCapacity(url, flash, env), null, url);
   // what the page's context meter measures against: the licence's size, no more than the device's estimate
   assert.equal(capacityLimit({ device: 40e6, tier: 'trial' }), 10e6);
   assert.equal(capacityLimit({ device: 40e6, tier: '50M' }), 40e6);
@@ -51,6 +59,36 @@ test('the local capacity summary uses the measured device and the current licenc
   assert.equal(capacityLimit({ device: 40e6, tier: null }), null);   // (no licence known: the caller's own figure)
   assert.equal(capacityLimit(null), null);
 });
+test('the Agent panel and sidebar follow the model reported by the running memory', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-running-capacity-'));
+  const previous = process.env.RULITH_BRAIN_HOME;
+  process.env.RULITH_BRAIN_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RULITH_BRAIN_HOME;
+    else process.env.RULITH_BRAIN_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const folder = path.join(home, 'config', 'brain');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'device.json'), '{"device_max":20000000}');
+  fs.writeFileSync(path.join(folder, 'device-qwen4.json'), '{"device_max":50000000}');
+  let model = 'Qwen3.8-Flash-Next-EXL3-4.05bpw';
+  const options = { server: 'http://localhost', saveConnection() {}, fetch: async url =>
+    url.endsWith('/models') ? Response.json({ data: [{ id: model }] }) : new Response(null, { status: 403 }) };
+  const session = createMemoryProxy(options);
+  await waitForServer({ ...options, onState: session.noteConnection });
+  function get(url) {
+    const req = Object.assign(Readable.from([]), { url, method: 'GET', headers: { host: 'localhost:1234' }, socket: { localPort: 1234 } });
+    return new Promise(resolve => session.handle(req, { writeHead() {}, end: resolve }));
+  }
+  assert.match(await get('/brain/capacity'), /20M tokens/);
+  model = 'Qwen4-35B-A3B-Q4_K_M';
+  const state = JSON.parse(await get('/brain/state?refresh=1'));
+  assert.equal(state.model, model);
+  assert.match(state.capacityText.en, /50M tokens/);
+  assert.match(await get('/brain/capacity?lang=zh'), /50M token/);
+});
+
 import { APP, DESKTOP, PRODUCT, setupName, crateNotices, resourceSource, installedNames, installFolder, INSTALLED, MAX_PATH,
   PROFILE_NAME, STAGED_PATH_MAX } from '../tools/desktop.mjs';
 

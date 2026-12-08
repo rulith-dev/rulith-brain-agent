@@ -5,7 +5,7 @@
 # Values come from the launcher's environment (start.mjs), which also runs the forwarder that turns dsh's requests into
 # memory turns (memory-transport.mjs); nothing secret is written here.
 
-# one model: the memory server's
+# Use the model served by the running memory.
 - id: ui-settings-models
   disabled: true
 - id: ui-model-selection

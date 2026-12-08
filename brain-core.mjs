@@ -392,10 +392,10 @@ export function errorFrom(where, status, text, { code } = {}) {
 }
 
 // How a turn recalls when neither the client nor the server says otherwise - the server's own defaults (status.recall
-// of a memory folder without RULITH_BRAIN_FRONT / _FOCUS_K / _FOCUS_EVERY). The native base: 12 windows join the
+// of a memory folder without RULITH_BRAIN_FRONT / _FOCUS_K / _FOCUS_EVERY). The native base: 48 windows (12 until 11-29) join the
 // cache as KV pieces, chosen again every 16 steps (the same answers as at every step, and faster decoding on a large
 // memory; measured 11-19). As source text (the optional skill) a turn reads 8, chosen again every 128 steps.
-export const FRONTS = { kv: { focusK: 12, focusEvery: 16 }, text: { focusK: 8, focusEvery: 128 } };
+export const FRONTS = { kv: { focusK: 48, focusEvery: 16 }, text: { focusK: 8, focusEvery: 128 } };
 export const FOCUS_K_MAX = 256;       // the server's bound with brain_append
 export const WINDOWS_PER_CALL = 64;   // /v1/memory/windows and /v1/memory/sources answer at most this many
 // (front undefined: the server's; focusK / focusEvery 0: the front's own count, the server's or FRONTS)

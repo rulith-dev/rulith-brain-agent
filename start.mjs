@@ -13,7 +13,7 @@
 //   --brain     brain mode (default on): the memory windows picked for each message and re-chosen as the answer is
 //               written, the persona read once a conversation (its opening turn)
 //   --front, --focus-k, --focus-every   how a turn recalls; unset, the server's memory folder decides (status.recall:
-//               kv, 12 windows, chosen again every 16 steps by default)
+//               kv, 48 windows, chosen again every 16 steps by default)
 //   --persona   a text file read as each conversation's front before dsh's own system prompt (--system picks which go);
 //               default brain-front.md, the agent's own; "none": no front of the agent's
 // The agent's page, http://127.0.0.1:<forwarder port>/brain, says whether Brain runs, has the switches, and shows what
@@ -146,7 +146,7 @@ for (;;) {
     const { status, model } = await waitForServer({ server, headers, fetch: brainFetch, log: console.log, signal,
       onState: session.noteConnection, editable: true });
     if (!stillSelected()) continue;
-    const local = localCapacity(server);
+    const local = localCapacity(server, model);
     console.log('Brain capacity ' + JSON.stringify([capacityText(local, false), capacityText(local, true)]));
     console.log(`Connected to Rulith Brain at ${server}.`);
     const code = await runHarness(server, model, local, status, signal);

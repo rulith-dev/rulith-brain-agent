@@ -208,7 +208,7 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
         }
         if (req.method === 'GET' && path === '/brain/capacity') {
           const zh = url.searchParams.get('lang') === 'zh';
-          const summary = capacityText(localCapacity(server), zh);
+          const summary = capacityText(localCapacity(server, model), zh);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
           // Only fixed translations and validated numbers/plan names enter the compact sidebar view.
           res.end(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8"><meta http-equiv="refresh" content="60"><style>:root{color-scheme:light dark}body{margin:0;font:600 13px/1.45 system-ui;color:CanvasText}</style><body>${summary}</body></html>`);
@@ -224,7 +224,7 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
               }
               saw('up');
             }).catch(e => { transport.failed(e); saw(e.status === 503 ? 'loading' : reachOf(e)); });
-          const capacity = localCapacity(server);
+          const capacity = localCapacity(server, model);
           return json(res, 200, { ...transport.state(), model, reach, configurable: !!saveConnection, learn: learner.state(), capacityText: { en: capacityText(capacity, false), zh: capacityText(capacity, true) } });
         }
         if (req.method === 'POST' && path === '/brain/connection' && saveConnection) {

@@ -47,7 +47,7 @@ test("1.0: a repeated request simply goes again (heard again); context notes are
   assert.deepEqual(b4.messages.slice(1), [time(3, '2026-11-22'), u3]);   // a new day is said once
   assert.equal(again.record.session, 'again');
   assert.equal(b1.brain_append, true);
-  assert.deepEqual([b1.brain_front, b1.focus_k, b1.focus_every], ['kv', 12, 16]);   // no status.recall to read: the defaults
+  assert.deepEqual([b1.brain_front, b1.focus_k, b1.focus_every], ['kv', 48, 16]);   // no status.recall to read: the defaults
 });
 
 test('a native request with the private remember option still sends just the edited or regenerated question', async () => {
