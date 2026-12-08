@@ -9,11 +9,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wikipediaSearch, searxngSearch, searchConfig, appSearchSettings, SearchProvider, SERVICES, PROVIDER_ID, inject, apply } from '../rulith-brain-web/lib/index.js';
 import { parseProxyServer, noProxy, proxyEnv } from '../system-proxy.mjs';
+import { Context } from '@deepseek-ai/cordis';
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
+import ToolRuntime from '@deepseek-ai/dsh-tools';
+import WebRuntime from '@deepseek-ai/dsh-web';
+import * as toolWeb from '@deepseek-ai/dsh-tool-web';
+import * as brainWeb from '../rulith-brain-web/lib/index.js';
+import { parseDocument } from 'yaml';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 test('the memory preset renders the entire HTTP page before the spill policy bounds the turn', async () => {
-  const { parseDocument } = await import('yaml');
   const { HttpFetchProvider } = await import('@deepseek-ai/dsh-web-fetch-http');
   const { formatFetchOutput } = await import('@deepseek-ai/dsh-tool-web');
   const rows = parseDocument(fs.readFileSync(path.join(HERE, '..', 'memory-agent.cordis.yml'), 'utf8')).toJS();
@@ -80,7 +86,7 @@ test('it is a search provider as dsh asks for one, registered with the web servi
   assert.equal(PROVIDER_ID, 'rulith-search');
   assert.equal((await p.search({ query: 'Zen 5', maxResults: 3 })).sources.length, 2);
   const registered = [];
-  apply({ web: { registerSearchProvider: (x) => registered.push(x.id) } });
+  apply({ web: { registerSearchProvider: (x) => registered.push(x.id) }, on() {} });
   assert.deepEqual([registered, inject], [[PROVIDER_ID], ['web']]);
   // the profile loads the plugin and names its provider for the web service (dsh's own profile names dsh's, and a
   // configured id wins over everything else); the launcher copies the plugin into the profile
@@ -104,6 +110,57 @@ test('a SearXNG instance of the user\'s own is asked by its address, in JSON', a
   // an instance with its JSON format off answers 403: said so
   await assert.rejects(searxngSearch('x', { base: 'http://127.0.0.1:8080', fetch: async () => ({ ok: false, status: 403, json: async () => { throw new Error('html'); } }) }),
     /HTTP 403 without results \(it must allow the JSON format\)/);
+});
+
+test('the mounted web_search shows all three SearXNG groups and still merges Wikipedia queries under eight', async t => {
+  const rows = parseDocument(fs.readFileSync(path.join(HERE, '..', 'memory-agent.cordis.yml'), 'utf8')).toJS();
+  const preset = rows.flatMap(row => row.insert ?? []).find(row => row.id === 'preset-memory');
+  const config = preset.config.plugins.find(row => row.id === 'tool-web').config;
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(WebRuntime, rows.find(row => row.id === 'web').config);
+  await ctx.plugin(brainWeb);
+  await ctx.plugin(toolWeb, config);
+  const search = queries => ctx.tools.execute({ callId: 'search', name: 'web_search', arguments: { queries },
+    signal: AbortSignal.timeout(5000) });
+
+  const grouped = ['news', 'science', 'general'].flatMap(category => Array.from({ length: 20 }, (_, i) => ({
+    category, title: category + i, content: category, url: 'https://example.org/' + category + i,
+  })));
+  const wikiLimits = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const u = new URL(url);
+    if (u.hostname === 'search.invalid') return Response.json({ results: grouped });
+    assert.equal(u.hostname, 'en.wikipedia.org');
+    const limit = Number(u.searchParams.get('srlimit'));
+    wikiLimits.push(limit);
+    return answer(Array.from({ length: limit }, (_, i) => ({ title: u.searchParams.get('srsearch') + i })));
+  });
+  const saved = [process.env.RULITH_BRAIN_SEARCH, process.env.RULITH_BRAIN_SEARXNG_URL];
+  t.after(() => {
+    for (const [i, name] of ['RULITH_BRAIN_SEARCH', 'RULITH_BRAIN_SEARXNG_URL'].entries()) {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    }
+  });
+  process.env.RULITH_BRAIN_SEARCH = 'searxng';
+  process.env.RULITH_BRAIN_SEARXNG_URL = 'https://search.invalid';
+  const web = await search(['topic']);
+  assert.equal(web.isError, false);
+  assert.deepEqual(web.value.sources.map(s => s.title),
+    [...grouped.slice(0, 14).map(hit => hit.title), 'science0', 'general0']);
+  assert.equal(web.value.truncated, true);
+  assert.match(web.content[0].text, /news0[\s\S]+science0[\s\S]+general0/);
+  const few = await searxngSearch('topic', { base: process.env.RULITH_BRAIN_SEARXNG_URL, limit: 3 });
+  assert.deepEqual(few.sources.map(s => s.title), ['news0', 'science0', 'general0']);
+  process.env.RULITH_BRAIN_SEARCH = 'wikipedia';
+  const wiki = await search(['A', 'B']);
+  assert.deepEqual(wikiLimits, [8, 8]);
+  assert.deepEqual(wiki.value.sources.map(s => s.title), ['A0', 'B0', 'A1', 'B1', 'A2', 'B2', 'A3', 'B3']);
+  assert.equal(wiki.value.truncated, true);
+  assert.doesNotMatch(wiki.content[0].text, /A4|B4/);
 });
 
 test('which search: the environment first, then what is set in the Rulith Brain app, then Wikipedia', () => {

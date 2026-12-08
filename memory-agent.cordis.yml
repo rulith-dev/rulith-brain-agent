@@ -95,8 +95,13 @@
   config:
     default: memory
 
+# The web profile already owns one goal service, round driver and composer strip.
+- id: goal
+  config:
+    defaultMaxGoalRounds: 256
+
 - insert:
-    # dsh's standard preset without compaction, delegation (subagents, workflows), schedules, goals and plan mode
+    # dsh's standard preset without compaction, delegation (subagents, workflows), schedules and plan mode
     - id: preset-memory
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -140,6 +145,10 @@
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
@@ -150,6 +159,7 @@
             name: '@deepseek-ai/dsh-tool-web'
             config:
               fetch: true
+              searchMaxResults: 16
               searchTimeoutMs: 60000
               fetchTimeoutMs: 60000
               # This limit also applies before HTML conversion. Let the download cap bound the page.

@@ -11,6 +11,7 @@
 // found one (system-proxy.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const name = 'rulith-brain-web';
 /** dsh's web seam, where a search provider registers. */
@@ -20,7 +21,8 @@ export const PROVIDER_ID = 'rulith-search';
 export const SERVICES = Object.freeze(['wikipedia', 'searxng']);
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; RulithBrain/1.0; +https://rulith.ai/brain.html)';
-const MAX_RESULTS = 8;
+const WIKIPEDIA_RESULTS = 8;
+const SEARXNG_RESULTS = 16;
 const CJK = /[㐀-䶿一-鿿]/;
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const plain = (markup) => String(markup ?? '').replace(/<[^>]*>/g, ' ')
@@ -36,7 +38,7 @@ const words = (query) => {
   if (!q) throw failure('a search needs words to search for');
   return q;
 };
-const count = (limit) => Math.max(1, Math.min(MAX_RESULTS, Math.round(Number(limit)) || MAX_RESULTS));
+const count = (limit, maximum) => Math.max(1, Math.min(maximum, Math.round(Number(limit)) || maximum));
 const reached = (error) => error?.cause?.code ?? error?.message ?? String(error);
 /** One result as dsh takes it; null for one without a title or a web address. */
 const source = (title, url, snippet) => {
@@ -51,9 +53,9 @@ const source = (title, url, snippet) => {
  * @param limit - how many results at most (1..8).
  * @throws an Error with code WEB_PROVIDER_ERROR when no edition answered.
  */
-export async function wikipediaSearch(query, { fetch: f = globalThis.fetch, signal, limit = MAX_RESULTS, editions } = {}) {
+export async function wikipediaSearch(query, { fetch: f = globalThis.fetch, signal, limit, editions } = {}) {
   const q = words(query);
-  const n = count(limit);
+  const n = count(limit, WIKIPEDIA_RESULTS);
   let last = null;
   for (const edition of editions ?? (CJK.test(q) ? ['zh', 'en'] : ['en'])) {
     const url = `https://${edition}.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', list: 'search', srsearch: q, srlimit: String(n), srprop: 'snippet', format: 'json' })}`;
@@ -67,7 +69,7 @@ export async function wikipediaSearch(query, { fetch: f = globalThis.fetch, sign
         return { url: `https://${edition}.wikipedia.org/wiki/${encodeURIComponent(String(x.title).replace(/ /g, '_'))}`, title: String(x.title), ...(snippet ? { snippet } : {}) };
       });
       if (sources.length) {
-        return { sources, truncated: false,
+        return { sources: sources.slice(0, n), truncated: sources.length > n,
           content: `These are Wikipedia articles (${edition}.wikipedia.org). Read one with web_fetch before relying on it; another site is read by its address.` };
       }
     } catch (error) {
@@ -84,7 +86,7 @@ export async function wikipediaSearch(query, { fetch: f = globalThis.fetch, sign
  * @param base - the instance's address ("http://127.0.0.1:8080").
  * @throws an Error with code WEB_PROVIDER_ERROR: no address, an instance that does not answer in JSON, or no answer.
  */
-export async function searxngSearch(query, { base, fetch: f = globalThis.fetch, signal, limit = MAX_RESULTS } = {}) {
+export async function searxngSearch(query, { base, fetch: f = globalThis.fetch, signal, limit } = {}) {
   const q = words(query);
   const at = String(base ?? '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\/[^/?#]+/i.test(at)) throw failure('the search needs the address of your SearXNG instance: enter it in Rulith Brain (Settings, Web search) or set RULITH_BRAIN_SEARXNG_URL');
@@ -98,8 +100,26 @@ export async function searxngSearch(query, { base, fetch: f = globalThis.fetch, 
     throw failure(`the search address could not be reached: ${reached(error)}`);
   }
   if (!Array.isArray(j?.results)) throw failure(`the search address answered HTTP ${r.status} without results${[403, 404].includes(r.status) ? ' (it must allow the JSON format)' : ''}`);
-  const sources = j.results.map((x) => source(x?.title, x?.url, x?.content)).filter(Boolean).slice(0, count(limit));
-  return { sources, truncated: false, content: sources.length
+  const n = count(limit, SEARXNG_RESULTS);
+  const ranked = [];
+  const selected = new Set();
+  const categories = new Set();
+  for (const hit of j.results) {
+    const item = source(hit?.title, hit?.url, hit?.content);
+    if (!item) continue;
+    ranked.push(item);
+    // Reserve the best valid hit from each group, even if news alone fills the cap.
+    if (selected.size < n && !categories.has(hit.category)) {
+      categories.add(hit.category);
+      selected.add(item);
+    }
+  }
+  for (const item of ranked) {
+    if (selected.size === n) break;
+    selected.add(item);
+  }
+  const sources = ranked.filter(item => selected.has(item));
+  return { sources, truncated: ranked.length > sources.length, content: sources.length
     ? 'These are web search results. Read one with web_fetch before relying on it.'
     : 'The search found nothing for these words. Try other words, or read a page by its address with web_fetch.' };
 }
@@ -128,20 +148,35 @@ export function searchConfig(env = process.env, app = appSearchSettings(env)) {
  *  so a change made in the app is followed without a restart. */
 export class SearchProvider {
   id = PROVIDER_ID;
+  batch = new AsyncLocalStorage();
 
   constructor({ fetch: f, config = searchConfig } = {}) { this.fetch = f; this.config = config; }
 
   available() { return true; }
 
   search(request, signal) {
-    const c = this.config();
+    const batch = this.batch.getStore();
+    const c = batch ? (batch.config ??= this.config()) : this.config();
     const opts = { fetch: this.fetch, signal, limit: request?.maxResults };
     if (c.service === 'searxng') return searxngSearch(request?.query, { ...opts, base: c.searxngUrl });
     return wikipediaSearch(request?.query, opts);
+  }
+
+  // dsh merges a multi-query tool call under one deployment-wide cap. Preserve
+  // Wikipedia's original eight across that merge, including concurrent calls
+  // and live settings changes. dsh renders the returned value for the model.
+  async limitBatch(exec, next) {
+    if (exec.name !== 'web_search' || (exec.arguments?.queries?.length ?? 0) <= 1) return next();
+    const batch = {};
+    const result = await this.batch.run(batch, next);
+    if (batch.config?.service !== 'wikipedia' || result.isError || result.value.sources.length <= WIKIPEDIA_RESULTS) return result;
+    return { ...result, value: { ...result.value, sources: result.value.sources.slice(0, WIKIPEDIA_RESULTS), truncated: true } };
   }
 }
 
 /** Registers the provider with dsh's web service. */
 export function apply(ctx) {
-  ctx.web.registerSearchProvider(new SearchProvider());
+  const provider = new SearchProvider();
+  ctx.web.registerSearchProvider(provider);
+  ctx.on('tools/execute', (exec, next) => provider.limitBatch(exec, next));
 }

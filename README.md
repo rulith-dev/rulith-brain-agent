@@ -15,6 +15,11 @@ another computer on your network.
   folder and it reads every part, continuing wherever a tool's output stops.
 - **Use a Brain anywhere on your network.** Point the Agent at Brain on this PC or on another computer, with the
   access key Brain gives you.
+- **Keep working on a goal.** Type `/goal` followed by what the Agent should work on. It starts at once and goes
+  on round after round by itself until the goal is done, it meets something it cannot get past, or you stop it.
+  The strip above the message box shows the goal; pause, resume or clear it there, or with `/goal pause`,
+  `/goal resume` and `/goal clear`. A goal runs up to 256 rounds (tell the Agent to change that); after the Agent
+  is opened again, a goal waits for your `/goal resume`.
 - **Stay up to date.** The desktop app installs new versions when you choose to; the portable version tells you
   when one is out.
 
@@ -82,6 +87,7 @@ npm start
 
 By default the Agent uses the search service selected under **Settings** in Rulith Brain on this PC. The
 environment variables above override that choice for the Agent. Queries go to the selected service.
+A search of a SearXNG instance returns up to 16 results, with every group it answers with represented.
 
 ## What it keeps where
 
