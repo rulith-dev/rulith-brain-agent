@@ -60,13 +60,14 @@ if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
 let learnResearch = oneOf('--learn-research', take('--learn-research', process.env.RULITH_BRAIN_LEARN_RESEARCH
   || (saved.learnResearch === false ? 'off' : 'on')), ['on', 'off']) === 'on';
 const saveSettings = (change) => {
-  saved = { ...saved, ...change };
+  const next = { ...saved, ...change };
+  const temp = settingsFile + '.' + process.pid + '.tmp';
+  fs.mkdirSync(home, { recursive: true });
   try {
-    fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(settingsFile, `${JSON.stringify(saved, null, 2)}\n`);
-  } catch (error) {
-    console.log(`Rulith Brain Agent: the setting was not kept for the next start (${error.message})`);
-  }
+    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`);
+    fs.renameSync(temp, settingsFile);
+    saved = next;
+  } finally { fs.rmSync(temp, { force: true }); }
 };
 // (developer flags) unset: the server's memory folder decides how a turn recalls (brain-core.mjs request())
 const frontFlag = take('--front');
@@ -138,7 +139,8 @@ for (;;) {
   };
   const session = createMemoryProxy({ server, headers, spillRoot, panel, fetch: brainFetch, log: console.log,
     brain: { enabled: brainOn, front, focusK, focusEvery, persona, systemFrom },
-    learn: { research: learnResearch, onChange: ({ research }) => { learnResearch = research; saveSettings({ learnResearch }); } },
+    thinking: saved.thinking, saveSettings,
+    learn: { research: learnResearch, onChange: ({ research }) => { learnResearch = research; } },
     saveConnection: (change) => { connection.save(change); stillSelected(); } });
   current = { stillSelected, handle: session.handle };
   console.log(`Brain connection page: ${origin}/brain?setup=1`);

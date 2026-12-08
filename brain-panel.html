@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- The agent's own page (GET /brain), in the Rulith Brain app's look and words: whether Brain runs (connected, not
-     running, loading the model), the switch "Learn from research", that conversations are remembered (when full the
+     running, loading the model), the Thinking and "Learn from research" settings, that conversations are remembered (when full the
      memory lets old, unused material go by itself; removal is the app's Memory page's, never the agent's), and the passages the last answer drew on. The
      memory's mechanics (mode, KV, windows, the live window, the turn, the session, what joined, lookups, the server's
      error codes) only with ?advanced=1. It reads GET /brain/state every two seconds and, every few seconds, asks the
@@ -62,6 +62,7 @@
   .notice.wait { border-left-style: dotted; }
   .notice.off { border-left-style: dashed; }
   button { font: inherit; cursor: pointer; }
+  #thinking { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 4px 8px; }
   .switch { display: inline-flex; align-items: center; gap: 8px; min-width: 78px; justify-content: center; border-radius: 999px; padding: 4px 14px;
     border: 1.5px solid var(--edge); background: var(--card); color: var(--fg); font-weight: 600; }
   .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -113,6 +114,13 @@
   <section class="card"><h3 id="about-title"></h3><p class="dim" id="about-text"></p></section>
   <section class="card">
     <div class="row">
+      <div><h3><label for="thinking" id="thinking-name"></label></h3><p class="dim" id="thinking-help"></p></div>
+      <select id="thinking" aria-describedby="thinking-help" disabled></select>
+    </div>
+    <span id="thinking-error" role="status"></span>
+  </section>
+  <section class="card">
+    <div class="row">
       <div><h3 id="learn-name"></h3><p class="dim" id="learn-how"></p></div>
       <button type="button" class="switch" role="switch" id="learn-switch" aria-labelledby="learn-name"></button>
     </div>
@@ -154,6 +162,8 @@ const T = zh ? {
   aboutTitle: '试着交给 Agent 一个任务',
   aboutText: '如果 Brain 学过你的选型笔记，可以让 Agent 按笔记里的要求查两款产品，把差异整理成表格。Agent 使用 Brain 当前打开的记忆，也能在新的任务中参考它。',
   learnName: '调研时学习', learnHow: '开启后，Agent 会尝试把读到的网页加入可学习的记忆。', on: '开', off: '关',
+  thinking: '思考', thinkingHelp: '选择模型回答前的思考强度。从下一次请求起生效，包括自动目标轮次。', thinkingError: '未能保存思考设置。',
+  levels: { server: '跟随服务', none: '关闭', low: '低', medium: '中', high: '高' },
   readOnly: '这个记忆是只读的，不会学习。', cannot: '这个记忆不能学习。', appOnly: '代理读到的网页会随对话进入大脑；单独学习它们，请在 Rulith Brain 应用里进行。', pages: (n) => `已学习 ${n} 个网页。`,
   learning: (n) => `正在学习 ${n} 个网页。`, recentTitle: '最近的网页：', pageLearning: '学习中', pageDone: '已学习',
   pageFailed: { full: '没有学进去：记忆已满', removed: '没有学进去：已从学习列表中移除', stopped: '没有学进去：Brain 在读完之前停止了',
@@ -189,6 +199,8 @@ const T = zh ? {
   aboutTitle: 'Give the agent a task',
   aboutText: 'If Brain has learned your buying criteria, ask the agent to research two products and compare them in a table. It can use the same Brain memory again on your next task.',
   learnName: 'Learn from research', learnHow: 'When enabled, the agent tries to add pages it reads to a writable memory.', on: 'On', off: 'Off',
+  thinking: 'Thinking', thinkingHelp: 'Choose how much the model thinks before answering. Applies from the next request, including automatic goal rounds.', thinkingError: 'Could not save the thinking level.',
+  levels: { server: 'Follow the server', none: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
   readOnly: 'This memory is read-only: it does not learn.', cannot: 'This memory cannot learn.', appOnly: 'The pages the agent reads reach the brain with the conversation; learning them on their own is done in the Rulith Brain app.',
   pages: (n) => `${n} page${n === 1 ? '' : 's'} learned.`,
   learning: (n) => `${n} page${n === 1 ? '' : 's'} being learned.`, recentTitle: 'Recent pages:', pageLearning: 'being learned', pageDone: 'learned',
@@ -246,6 +258,10 @@ for (const [id, label] of Object.entries({ 'connection-title': T.connection, 'ad
 $('title').textContent = T.title;
 $('about-title').textContent = T.aboutTitle;
 $('about-text').textContent = T.aboutText;
+$('thinking-name').textContent = T.thinking;
+$('thinking-help').textContent = T.thinkingHelp;
+const thinkingSelect = $('thinking');
+for (const [value, text] of Object.entries(T.levels)) thinkingSelect.append(h('option', { value, text }));
 $('learn-name').textContent = T.learnName;
 $('learn-how').textContent = T.learnHow;
 $('remember-name').textContent = T.rememberName;
@@ -276,6 +292,19 @@ async function setConnection(automatic) {
 $('connection-form').addEventListener('submit', (e) => { e.preventDefault(); void setConnection(false); });
 $('auto-connection').addEventListener('click', () => void setConnection(true));
 $('clear-key').addEventListener('change', () => { $('brain-key').disabled = $('clear-key').checked; });
+
+let savingThinking = false;
+thinkingSelect.addEventListener('change', async () => {
+  savingThinking = thinkingSelect.disabled = true;
+  $('thinking-error').textContent = '';
+  try {
+    const r = await fetch('/brain/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thinking: thinkingSelect.value }) });
+    if (!r.ok) throw new Error();
+  } catch { $('thinking-error').textContent = T.thinkingError; }
+  savingThinking = false;
+  await read();
+});
 
 async function setLearn(on) {
   $('learn-switch').disabled = true;
@@ -430,6 +459,8 @@ function renderAdvanced() {
 }
 
 function render() {
+  thinkingSelect.disabled = savingThinking || !reachable || !state?.thinking;
+  if (!savingThinking && state?.thinking) thinkingSelect.value = state.thinking;
   $('connection').hidden = !state?.configurable;
   if (state?.server) {
     $('address-used').textContent = T.current(state.server);

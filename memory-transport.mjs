@@ -23,7 +23,7 @@
 //   POST /brain/sources         {"ids": [...]} -> the passages an answer drew on, from the server's /v1/memory/sources
 //                               (draft 2; on 1.0 an empty list)
 //   POST /brain/session/new     the next request opens a new conversation (the agent's earlier ones end)
-//   POST /brain/settings        {"learn_research": true | false}: the switch "Learn from research"
+//   POST /brain/settings        update learn_research or thinking for the running Agent
 //   GET  /brain                 a small page of the above
 //
 // Learning from research (research-learn.mjs): once a turn has been answered, the web pages among its new tool results
@@ -42,6 +42,14 @@ export * from './research-learn.mjs';
 
 // how long a turn waits while the app's own chat (another conversation) is being answered
 export const AGENT_BUSY_WAIT_MS = 15 * 60 * 1000;
+// Brain Chat's settings.thinking keys. "server" leaves the existing request alone.
+const THINKING_LEVELS = ['server', 'none', 'low', 'medium', 'high'];
+// The level as the served model's chat template spells it. Qwen4-35B-A3B's template knows off / low / high / xhigh
+// and refuses "medium": its three levels go out as low / high / xhigh. Other models get Brain Chat's own spelling.
+export function thinkingWire(level, model) {
+  if (level === 'none' || !/^Qwen4-35B-A3B/i.test(String(model ?? ''))) return level;
+  return { low: 'low', medium: 'high', high: 'xhigh' }[level] ?? level;
+}
 
 const HTTP_OF = { server_down: 502, loading: 503, turn_in_flight: 503, busy: 503, memory_off: 409, one_slot: 409, brain_unavailable: 409, brain_invalid: 409, memory_load: 500, answer_lost: 409 };
 // what the agent's page and its user are told when Rulith Brain does not answer (the server's own words go to the log)
@@ -150,11 +158,14 @@ async function readSpill(root, { file, head, tail, omitted }) {
  * @param spillRoot - the canonical private directory given to dsh-spill-local at this start.
  * @param learn - learning from research: { research: the switch (default on), onChange({ research }) when the page
  *   changes it, limits (research-learn.mjs RESEARCH_DEFAULTS) }.
+ * @param thinking - the saved Brain Chat level, or 'server' for a new Agent home.
+ * @param saveSettings - persist the changed page settings before applying them.
  * @param busyWaitMs - how long a turn waits for another conversation's answer, or for the model to load.
  * @returns { proxy, transport, learner }.
  */
 export function createMemoryProxy({ server, model = null, log = () => {}, fetch: f = globalThis.fetch, brain = {}, headers = {}, panel, learn = {}, spillRoot, saveConnection,
-  busyWaitMs = AGENT_BUSY_WAIT_MS }) {
+  thinking = 'server', saveSettings, busyWaitMs = AGENT_BUSY_WAIT_MS }) {
+  if (!THINKING_LEVELS.includes(thinking)) thinking = 'server';
   // (a turn's sources are read once its answer has ended, and kept with the turn as excerpts: the page shows those,
   // never the same ids read again later against a memory that may have changed since - brain-core takeExcerpts)
   // (1.0: the server's sources and learn queue are the Rulith Brain app's own - the agent uses neither)
@@ -225,7 +236,7 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
               saw('up');
             }).catch(e => { transport.failed(e); saw(e.status === 503 ? 'loading' : reachOf(e)); });
           const capacity = localCapacity(server, model);
-          return json(res, 200, { ...transport.state(), model, reach, configurable: !!saveConnection, learn: learner.state(), capacityText: { en: capacityText(capacity, false), zh: capacityText(capacity, true) } });
+          return json(res, 200, { ...transport.state(), model, reach, configurable: !!saveConnection, thinking, learn: learner.state(), capacityText: { en: capacityText(capacity, false), zh: capacityText(capacity, true) } });
         }
         if (req.method === 'POST' && path === '/brain/connection' && saveConnection) {
           if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)
@@ -240,11 +251,24 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
           // (JSON only: a page of another site cannot send that without asking first, and nothing here answers it)
           if (!/^application\/json\b/i.test(req.headers['content-type'] ?? ''))
             return json(res, 415, { error: { message: 'a JSON body is expected', type: 'memory_agent', code: 'bad_request' } });
-          const asked = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-          if (typeof asked?.learn_research !== 'boolean')
+          const { thinking: level, learn_research: research } = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') ?? {};
+          if (level === undefined && research === undefined)
+            return json(res, 400, { error: { message: 'Expected thinking or learn_research', type: 'memory_agent', code: 'bad_request' } });
+          if (research !== undefined && typeof research !== 'boolean')
             return json(res, 400, { error: { message: '"learn_research": true or false', type: 'memory_agent', code: 'bad_request' } });
-          learner.configure({ research: asked.learn_research });
-          return json(res, 200, { learn: learner.state() });
+          if (level !== undefined && !THINKING_LEVELS.includes(level))
+            return json(res, 400, { error: { message: 'Expected thinking to be one of ' + THINKING_LEVELS.join(', '), type: 'memory_agent', code: 'bad_request' } });
+          const change = {};
+          if (level !== undefined) change.thinking = level;
+          if (research !== undefined) change.learnResearch = research;
+          try { saveSettings?.(change); }
+          catch (error) {
+            log(`memory agent: could not save settings (${error.message})`);
+            return json(res, 500, { error: { message: 'Could not save Agent settings', type: 'memory_agent', code: 'settings_write' } });
+          }
+          thinking = level ?? thinking;
+          learner.configure({ research });
+          return json(res, 200, { learn: learner.state(), thinking });
         }
         if (req.method === 'POST' && path === '/brain/windows') {
           const asked = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}').windows;
@@ -271,6 +295,8 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
           return json(res, { auth: 401, down: 502 }[state] || 503, { error: { message: reachMessage(state, server) } });
         }
         const params = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        // Snapshot the level once per incoming turn, including tool steps and automatic goal rounds.
+        if (thinking !== 'server') params.reasoning_effort = thinkingWire(thinking, model ?? params.model);
         const ac = new AbortController();
         res.on('close', () => { if (!res.writableFinished) ac.abort(); });
         const key = req.headers['x-brain-conversation'] || undefined;

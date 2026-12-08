@@ -98,22 +98,27 @@ const rust = read(APP, 'rust', 'lib.rs');
 const page = read(DESKTOP, 'ui', 'shell.js');
 const launcher = read(AGENT, 'start.mjs');
 
-test('the Connection form shows all three failures in both languages and keeps its password write-only', async () => {
+test('the Brain page shows connection failures and lets the user choose a thinking level in both languages', async () => {
   const html = read(AGENT, 'brain-panel.html');
   const script = new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
   for (const [language, auth, loading] of [['en', 'missing or wrong', 'loading'], ['zh', '密钥缺失或不正确', '加载']]) {
-    const element = () => ({ value: '', addEventListener(name, handler) { this[name] = handler; },
-      setAttribute() {}, append() {}, replaceChildren() {} });
+    const element = () => ({ value: '', children: [], addEventListener(name, handler) { this[name] = handler; },
+      setAttribute(name, value) { this[name] = value; }, append(child) { this.children.push(child); }, replaceChildren() {} });
     const fields = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(m => [m[1], element()]));
     const document = { documentElement: {}, body: { classList: { toggle() {} } }, createElement: element,
       createTextNode: String, getElementById: id => fields[id] };
-    const state = { server: 'https://brain.example', configurable: true, reach: { state: 'down' } };
+    const state = { server: 'https://brain.example', configurable: true, reach: { state: 'down' }, thinking: 'server' };
     const key = randomUUID();
     let submission;
     const notice = { version: '0.2.10', url: 'https://github.com/rulith-dev/rulith-brain-agent/releases/latest' };
     const fetch = async (url, init) => {
       if (url === '/brain/agent-update') return Response.json(notice);
       if (url.startsWith('/brain/state')) return Response.json(state);
+      if (url === '/brain/settings') {
+        assert.deepEqual(JSON.parse(init.body), { thinking: 'high' });
+        state.thinking = 'high';
+        return Response.json({ thinking: state.thinking });
+      }
       assert.equal(url, '/brain/connection');
       submission = JSON.parse(init.body);
       state.server = submission.server;
@@ -126,6 +131,14 @@ test('the Connection form shows all three failures in both languages and keeps i
     assert.equal(fields['agent-update'].hidden, false);
     assert.equal(fields['agent-update'].href, notice.url);
     assert.equal(fields['agent-update'].textContent, language === 'zh' ? 'Rulith Brain Agent 0.2.10 已发布' : 'Rulith Brain Agent 0.2.10 is available');
+    assert.deepEqual(fields.thinking.children.map(option => option.value), ['server', 'none', 'low', 'medium', 'high']);
+    assert.deepEqual(fields.thinking.children.map(option => option.textContent),
+      language === 'zh' ? ['跟随服务', '关闭', '低', '中', '高'] : ['Follow the server', 'Off', 'Low', 'Medium', 'High']);
+    assert.equal(fields.thinking.value, 'server');
+    fields.thinking.value = 'high';
+    await fields.thinking.change();
+    assert.equal(fields.thinking.value, 'high');
+    assert.equal(state.thinking, 'high');
     assert.equal(fields.connection.hidden, false);
     assert.ok(fields['notice-help'].textContent.includes(state.server));
     assert.equal(fields['brain-address'].value, state.server);
@@ -177,23 +190,28 @@ test('the startup page works before Brain is ready and follows edits from both t
       return new Response('loading', { status: 503 });
     };
   `;
-  const child = fork(path.join(AGENT, 'start.mjs'), ['--home', home], {
+  const start = () => fork(path.join(AGENT, 'start.mjs'), ['--home', home], {
     silent: true, execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(stub)],
     env: { ...process.env, RULITH_BRAIN_HOME: path.dirname(config), RULITH_MEMORY_KEY: '', RULITH_MEMORY_SERVER: '',
-      RULITH_AGENT_DESKTOP: '', NODE_USE_ENV_PROXY: '0', TEST_FIXTURE_KEY: key },
+      RULITH_AGENT_DESKTOP: '', RULITH_BRAIN_LEARN_RESEARCH: '', NODE_USE_ENV_PROXY: '0', TEST_FIXTURE_KEY: key },
   });
-  const closed = once(child, 'close');
+  let child, closed, output;
+  const probes = [];
+  function boot() {
+    output = '';
+    child = start();
+    closed = once(child, 'close');
+    const collect = data => { output += data.toString(); };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('message', msg => probes.push(msg));
+  }
+  boot();
   t.after(async () => {
     child.kill();
     await closed;
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  let output = '';
-  const collect = data => { output += data.toString(); };
-  child.stdout.on('data', collect);
-  child.stderr.on('data', collect);
-  const probes = [];
-  child.on('message', msg => probes.push(msg));
   async function until(check) {
     for (let i = 0; i < 220; i++) {
       const result = await check();
@@ -203,7 +221,8 @@ test('the startup page works before Brain is ready and follows edits from both t
     }
     assert.fail('Launcher did not reach the expected state');
   }
-  const origin = await until(() => /Brain connection page: (http:\/\/127\.0\.0\.1:\d+)\/brain/.exec(output)?.[1]);
+  const pageOrigin = () => until(() => /Brain connection page: (http:\/\/127\.0\.0\.1:\d+)\/brain/.exec(output)?.[1]);
+  const origin = await pageOrigin();
   const page = await (await fetch(origin + '/brain?setup=1')).text();
   assert.match(page, /id="brain-key" type="password"/);
   assert.deepEqual(await (await fetch(origin + '/brain/agent-update')).json(), {
@@ -220,7 +239,18 @@ test('the startup page works before Brain is ready and follows edits from both t
   }
   const save = (change, originHeader = origin) => fetch(origin + '/brain/connection', { method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: originHeader }, body: JSON.stringify(change) });
+  const settings = change => fetch(origin + '/brain/settings', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
   await stateIs('down', 'http://127.0.0.1:16001');
+  // A failed save must leave both active settings alone.
+  const settingsFile = path.join(home, 'agent-settings.json');
+  fs.mkdirSync(settingsFile, { recursive: true });
+  assert.equal((await settings({ thinking: 'high', learn_research: false })).status, 500);
+  const unsaved = await (await fetch(origin + '/brain/state')).json();
+  assert.deepEqual([unsaved.thinking, unsaved.learn.research], ['server', true]);
+  fs.rmdirSync(settingsFile);
+  assert.equal((await settings({ thinking: 'medium' })).status, 200);
+  assert.equal((await settings({ learn_research: false })).status, 200);
   writeBrain(16002);
   // No page requests during this wait. The launcher's next retry itself must reread Brain's port.
   await until(() => probes.some(p => p.port === '16002' && p.authenticated));
@@ -235,6 +265,13 @@ test('the startup page works before Brain is ready and follows edits from both t
   assert.equal((await save({ automatic: true })).status, 200);
   await stateIs('loading', 'http://127.0.0.1:16002');
   assert.ok(!output.includes(key));
+  assert.deepEqual(JSON.parse(read(home, 'agent-settings.json')), { thinking: 'medium', learnResearch: false });
+  child.kill();
+  await closed;
+  boot();
+  const restartOrigin = await pageOrigin();
+  const restored = await (await fetch(restartOrigin + '/brain/state')).json();
+  assert.deepEqual([restored.thinking, restored.learn.research], ['medium', false]);
 });
 
 test('the setup: a per-user install with its hooks, icons and the shell\'s own page', () => {

@@ -20,6 +20,9 @@ another computer on your network.
   The strip above the message box shows the goal; pause, resume or clear it there, or with `/goal pause`,
   `/goal resume` and `/goal clear`. A goal runs up to 256 rounds (tell the Agent to change that); after the Agent
   is opened again, a goal waits for your `/goal resume`.
+- **Choose how much it thinks.** On the Agent's **Rulith Brain** page, **Thinking** sets how much the model thinks
+  before it answers: follow the server, off, low, medium or high. It applies from the next request, goal rounds
+  included.
 - **Stay up to date.** The desktop app installs new versions when you choose to; the portable version tells you
   when one is out.
 
