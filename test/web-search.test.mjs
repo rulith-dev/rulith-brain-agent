@@ -112,6 +112,12 @@ test('a SearXNG instance of the user\'s own is asked by its address, in JSON', a
     /HTTP 403 without results \(it must allow the JSON format\)/);
 });
 
+test('SearXNG returns the same 16 URLs in provider order as Brain Chat', async () => {
+  const fixture = JSON.parse(fs.readFileSync(new URL('./searxng-grouped.json', import.meta.url)));
+  const reply = await searxngSearch('topic', { base: 'https://search.invalid', fetch: async () => Response.json(fixture.answer) });
+  assert.deepEqual(reply.sources.map(hit => hit.url), fixture.expected);
+});
+
 test('the mounted web_search shows all three SearXNG groups and still merges Wikipedia queries under eight', async t => {
   const rows = parseDocument(fs.readFileSync(path.join(HERE, '..', 'memory-agent.cordis.yml'), 'utf8')).toJS();
   const preset = rows.flatMap(row => row.insert ?? []).find(row => row.id === 'preset-memory');

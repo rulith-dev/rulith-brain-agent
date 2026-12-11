@@ -7,16 +7,15 @@ import { APP_FILES } from '../tools/pack.mjs';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-test("the agent's own front: memory, forgetting, no context limit, read capped output to the end", () => {
+test("the agent's own front: the three facts - kept and forgotten, comes into view by itself, no context limit", () => {
   const front = fs.readFileSync(path.join(here, 'brain-front.md'), 'utf8');
+  assert.match(front, /is kept in your\s+memory/);
+  assert.match(front, /what was used least is forgotten/);
+  assert.match(front, /comes into view by itself/);
   assert.match(front, /no length limit/);
-  assert.match(front, /forgets/);
-  assert.match(front, /come into view by themselves/);
-  assert.match(front, /name the file, the function or the\s+topic/);
-  assert.match(front, /used least goes first/);
-  assert.match(front, /never refuse, shorten or skip a task because of context size/);
-  assert.match(front, /offset/);
-  assert.ok(front.length < 2000, 'the front stays short: it is read at the start of every conversation');
+  // (12-10) what it is and has, no instruction on how to behave
+  for (const s of [/never refuse/, /rather than guess/, /call the\s+tool again/, /read all of it/]) assert.doesNotMatch(front, s);
+  assert.ok(front.length < 800, 'the front stays short: it is read at the start of every conversation');
 });
 
 test('the front ships and is the default persona', () => {

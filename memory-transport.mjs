@@ -33,7 +33,7 @@ import http from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { MemoryTransport, MemoryError, errorFrom, takeExcerpts } from './brain-core.mjs';
+import { MemoryTransport, MemoryError, errorFrom, takeExcerpts, thinkingWire } from './brain-core.mjs';
 import { ResearchLearner } from './research-learn.mjs';
 import { localCapacity, capacityText } from './capacity.mjs';
 
@@ -44,12 +44,6 @@ export * from './research-learn.mjs';
 export const AGENT_BUSY_WAIT_MS = 15 * 60 * 1000;
 // Brain Chat's settings.thinking keys. "server" leaves the existing request alone.
 const THINKING_LEVELS = ['server', 'none', 'low', 'medium', 'high'];
-// The level as the served model's chat template spells it. Qwen4-35B-A3B's template knows off / low / high / xhigh
-// and refuses "medium": its three levels go out as low / high / xhigh. Other models get Brain Chat's own spelling.
-export function thinkingWire(level, model) {
-  if (level === 'none' || !/^Qwen4-35B-A3B/i.test(String(model ?? ''))) return level;
-  return { low: 'low', medium: 'high', high: 'xhigh' }[level] ?? level;
-}
 
 const HTTP_OF = { server_down: 502, loading: 503, turn_in_flight: 503, busy: 503, memory_off: 409, one_slot: 409, brain_unavailable: 409, brain_invalid: 409, memory_load: 500, answer_lost: 409 };
 // what the agent's page and its user are told when Rulith Brain does not answer (the server's own words go to the log)
@@ -169,7 +163,7 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
   // (a turn's sources are read once its answer has ended, and kept with the turn as excerpts: the page shows those,
   // never the same ids read again later against a memory that may have changed since - brain-core takeExcerpts)
   // (1.0: the server's sources and learn queue are the Rulith Brain app's own - the agent uses neither)
-  const transport = new MemoryTransport({ server, log, fetch: f, brain, headers, idPrefix: 'agent', busyWaitMs,
+  const transport = new MemoryTransport({ server, log, fetch: f, brain, headers, client: 'agent', idPrefix: 'agent', busyWaitMs,
     onTurn: (entry) => { if (entry.ok && !transport.seen?.v1) void takeExcerpts(transport, entry).then((x) => { entry.excerpts = x; }); } });
   const learner = new ResearchLearner({ transport, log, research: learn.research !== false, onChange: learn.onChange, limits: learn.limits,
     readSpill: (preview) => spillRoot ? readSpill(spillRoot, preview) : null,
@@ -296,9 +290,18 @@ export function createMemoryProxy({ server, model = null, log = () => {}, fetch:
         }
         const params = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
         // Snapshot the level once per incoming turn, including tool steps and automatic goal rounds.
-        if (thinking !== 'server') params.reasoning_effort = thinkingWire(thinking, model ?? params.model);
         const ac = new AbortController();
         res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+        const level = thinking;
+        if ((level === 'server' ? params.reasoning_effort : level) === 'medium') {
+          // An old process or caller model ID cannot establish that the current template accepts "medium".
+          const served = await transport.json('/v1/models', undefined, { signal: ac.signal, timeoutMs: 5000 })
+            .then(list => list?.data?.[0]?.id, () => null);
+          if (served) {
+            model = served;
+            params.reasoning_effort = thinkingWire('medium', served);
+          } else delete params.reasoning_effort;
+        } else if (level !== 'server') params.reasoning_effort = thinkingWire(level, model ?? params.model);
         const key = req.headers['x-brain-conversation'] || undefined;
         // the turn goes out (and gets its number) before the next request may read the memory's turn
         const { response: r, record } = await transport.send(params, { key, signal: ac.signal, accept: req.headers.accept });

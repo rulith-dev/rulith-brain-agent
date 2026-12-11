@@ -80,8 +80,8 @@ const systemFrom = oneOf('--system', take('--system', 'both'), ['both', 'request
 const personaFile = take('--persona');
 const forwarderPort = Number(take('--forwarder-port', 0));
 // The conversation's front: unless --persona names another file (or "none"), the agent's own (brain-front.md) tells
-// the model what it works on - a memory that keeps what it reads and forgets what is used least, with no context limit
-// - so it reads long material through to the end instead of refusing for context size.
+// the model what it works on - a memory that keeps what it reads and forgets what is used least, where what it holds
+// comes into view by itself, with no context limit. Facts only (the owner, 12-10): no instruction on how to behave.
 let persona = '';
 if (personaFile !== 'none') {
   const file = personaFile ? path.resolve(personaFile) : path.join(here, 'brain-front.md');

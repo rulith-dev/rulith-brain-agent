@@ -65,6 +65,7 @@ test('remote discovery, model forwarding, chat and memory requests authenticate 
     assert.equal(new URL(url).origin, fixture.server);
     assert.ok(new Headers(init.headers).get('Authorization') === headers.Authorization);
     const { pathname } = new URL(url);
+    assert.equal(new Headers(init.headers).get('X-Rulith-Client'), pathname.endsWith('/chat/completions') ? 'agent' : null);
     paths.push(pathname);
     if (pathname === '/v1/models') return Response.json({ data: [{ id: 'model' }] });
     if (pathname === '/v1/memory/learn') return Response.json({ ids: [] });

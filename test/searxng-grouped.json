@@ -1,0 +1,30 @@
+{
+  "answer": {"results": [
+    {"title":"News 0","url":"https://example.org/n0","category":"news"},
+    {"title":"News 1","url":"https://example.org/n1","category":"news"},
+    {"title":"News 2","url":"https://example.org/n2","category":"news"},
+    {"title":"News 3","url":"https://example.org/n3","category":"news"},
+    {"title":"News 4","url":"https://example.org/n4","category":"news"},
+    {"title":"News 5","url":"https://example.org/n5","category":"news"},
+    {"title":"News 6","url":"https://example.org/n6","category":"news"},
+    {"title":"News 7","url":"https://example.org/n7","category":"news"},
+    {"title":"News 8","url":"https://example.org/n8","category":"news"},
+    {"title":"News 9","url":"https://example.org/n9","category":"news"},
+    {"title":"News 10","url":"https://example.org/n10","category":"news"},
+    {"title":"News 11","url":"https://example.org/n11","category":"news"},
+    {"title":"News 12","url":"https://example.org/n12","category":"news"},
+    {"title":"News 13","url":"https://example.org/n13","category":"news"},
+    {"title":"News 14","url":"https://example.org/n14","category":"news"},
+    {"title":"News 15","url":"https://example.org/n15","category":"news"},
+    {"title":"News 16","url":"https://example.org/n16","category":"news"},
+    {"title":"News 17","url":"https://example.org/n17","category":"news"},
+    null,
+    {"title":"<b>&nbsp;</b>","url":"https://example.org/empty","category":"papers"},
+    {"title":"Bad URL","url":"file:///bad","category":"papers"},
+    {"title":"<b>Paper</b>","url":"https://example.org/p","category":"papers"},
+    {"title":"Web","url":"HTTPS://example.org/w","category":"web"},
+    {"title":"Missing group","url":"https://example.org/m"},
+    {"title":"Unnamed group","url":"https://example.org/u","category":""}
+  ]},
+  "expected": ["https://example.org/n0","https://example.org/n1","https://example.org/n2","https://example.org/n3","https://example.org/n4","https://example.org/n5","https://example.org/n6","https://example.org/n7","https://example.org/n8","https://example.org/n9","https://example.org/n10","https://example.org/n11","https://example.org/p","HTTPS://example.org/w","https://example.org/m","https://example.org/u"]
+}

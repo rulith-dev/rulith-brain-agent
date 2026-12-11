@@ -441,12 +441,19 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener?.('abort', stop, { once: true });
 });
 
+// Qwen4's chat template spells the middle/high levels high/xhigh. The API handles "none" itself.
+export function thinkingWire(level, model) {
+  if (!/^Qwen4-35B-A3B/i.test(String(model ?? ''))) return level;
+  return { medium: 'high', high: 'xhigh' }[level] ?? level;
+}
+
 /** The turn logic: what the last requests left in the memory, and how the next one goes out. */
 export class MemoryTransport {
   /**
    * @param server - the memory server, "http://127.0.0.1:8091" (Rulith Brain's).
    * @param fetch - the fetch to reach it with.
    * @param headers - sent with every request to the server (its API key).
+   * @param client - usage attribution on chat POSTs ('chat' or 'agent' for Brain's clients).
    * @param brain - brain mode: { enabled, front 'kv'|'text' (unset: the server's status.recall, else kv), focusK
    *   1..256 and focusEvery (0: the front's own - the server's status.recall for its front, else FRONTS), persona,
    *   systemFrom 'both'|'request'|'persona', resumeChars, autoEval, autoPolicy, and the server's optional
@@ -468,7 +475,7 @@ export class MemoryTransport {
    *   sends its chat to the private /v1/memory/input (no previous_turn: the same request, and its answer carries the
    *   memory object - what it drew on - and X-Memory-Recall), through the app, which adds the server's token.
    */
-  constructor({ server, fetch: f = globalThis.fetch, log = () => {}, headers = {}, brain = {}, onTurn, onWait, undoRefusedAsNewTurn = true,
+  constructor({ server, fetch: f = globalThis.fetch, log = () => {}, headers = {}, client, brain = {}, onTurn, onWait, undoRefusedAsNewTurn = true,
     idPrefix = 'brain', busyWaitMs = 120_000, forgetOnNew = false, maxThreads = 8, requestTimeoutMs = REQUEST_TIMEOUT_MS, v1Path = NATIVE_CHAT }) {
     this.v1Path = v1Path === '/v1/memory/input' ? v1Path : NATIVE_CHAT;
     this.onTurn = onTurn;
@@ -478,6 +485,7 @@ export class MemoryTransport {
     this.fetch = (...args) => f(...args);   // (a browser's fetch must not be called as a method of this object)
     this.log = log;
     this.headers = headers;
+    this.client = client;
     this.brain = { ...BRAIN_DEFAULTS, ...brain };
     this.idPrefix = String(idPrefix ?? '').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 24) || 'brain';
     this.busyWaitMs = Math.max(0, Number(busyWaitMs) || 0);
@@ -982,7 +990,8 @@ export class MemoryTransport {
           let r;
           try {
             r = await this.fetch(this.server + (plan.v1 ? this.v1Path : '/v1/memory/input'), {
-              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: accept ?? '*/*', ...this.headers },
+              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: accept ?? '*/*', ...this.headers,
+                ...(this.client && { 'X-Rulith-Client': this.client }) },
               body: JSON.stringify(plan.body), signal });
           } catch (error) {
             if (error?.name === 'AbortError' || signal?.aborted) throw error;
